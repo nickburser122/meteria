@@ -1,7 +1,12 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const KEY = 'materia.v1';
+  const ROOT = 'materia.v1', LAST = 'materia.active';
+  let KEY = ROOT;
+  try {
+    const last = localStorage.getItem(LAST);
+    if (/^materia\.v1\.[a-z0-9]+$/.test(last) && localStorage.getItem(last)) KEY = last;
+  } catch {}
   const COLS = [
     { k: 'idn', label: 'ID No.', opt: 1 },
     { k: 'idv', label: 'ID Vol.', opt: 1 },
@@ -31,8 +36,57 @@
   let saveT, markQ = 0, toastT, jump = -1, mute = false;
   let sort = { k: null, d: 1 };
 
-  const flush = () => { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(flush, 200); };
+  const past = [], future = [];
+  let pending = false, checkpoint = JSON.stringify(S), editing;
+  function flush() {
+    clearTimeout(saveT);
+    if (!pending) return true;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(S));
+      pending = false;
+      return true;
+    } catch {
+      toast('Not saved. Back up this ledger before leaving.');
+      return false;
+    }
+  }
+  function save(separate = false) {
+    $('#toast').classList.remove('open');
+    const field = document.activeElement;
+    const group = field.matches('#title,[data-k],[data-lab]') ? field : null;
+    if (separate || !group || group !== editing) {
+      past.push(checkpoint);
+      if (past.length > 40 || past.length * checkpoint.length > 8000000) past.shift();
+    }
+    editing = separate ? null : group;
+    checkpoint = JSON.stringify(S);
+    future.length = 0;
+    pending = true;
+    clearTimeout(saveT);
+    saveT = setTimeout(flush, 200);
+    historyButtons();
+  }
+  function historyButtons() {
+    $('#undo').disabled = !past.length;
+    $('#redo').disabled = !future.length;
+  }
+  function travel(from, to) {
+    if (!from.length) return;
+    document.activeElement.blur();
+    to.push(checkpoint);
+    checkpoint = from.pop();
+    Object.assign(S, JSON.parse(checkpoint));
+    editing = null;
+    pending = true;
+    $('#toast').classList.remove('open');
+    sort.k = null;
+    $('#title').value = S.title;
+    docTitle();
+    render();
+    hint();
+    historyButtons();
+    flush();
+  }
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const txt = v => String(v ?? '').trim();
@@ -84,7 +138,7 @@
       if (n) names.set(n, (names.get(n) || 0) + 1);
       if (full(r)) { const s = sig(r); sigs.set(s, (sigs.get(s) || 0) + 1); }
     }
-    let twins = 0, shown = 0;
+    let twins = 0, shown = 0, incomplete = 0;
     const trs = tbody.children;
     S.rows.forEach((r, i) => {
       const tr = trs[i];
@@ -107,7 +161,8 @@
         seen.set(n, o);
         g.textContent = tw ? 'identical' : cnt > 1 ? `${o}/${cnt}` : '';
       }
-      if (tw) twins++;
+      if (hit && tw) twins++;
+      if (hit && !full(r)) incomplete++;
       if (hit) {
         shown++;
         cols.forEach(c => { if (c.num) sums[c.k] = (sums[c.k] || 0) + num(r[c.k]); });
@@ -115,10 +170,12 @@
     });
     $$('[data-sum]', tfoot).forEach(td => { td.textContent = fmt(sums[td.dataset.sum] || 0); });
     const total = S.rows.length;
-    tfoot.hidden = !total;
+    tfoot.hidden = !shown;
+    $('#noHits').hidden = !total || !!shown;
+    $('#clearFind').hidden = !find.value;
     $('#empty').hidden = total > 0;
     $('#status').innerHTML = total
-      ? `<span><b>${q ? shown + ' / ' : ''}${total}</b> ${plural(total, 'record')}</span><span><b>${names.size}</b> ${plural(names.size, 'drug')}</span>${twins ? `<button class="warn" data-jump>${twins} identical rows</button>` : '<span class="ok">No identical rows</span>'}<span class="keys"><kbd>↵</kbd> next row <kbd>Ctrl</kbd><kbd>D</kbd> duplicate</span>`
+      ? `<span><b>${q ? shown + ' / ' : ''}${total}</b> ${plural(total, 'record')}</span><span><b>${names.size}</b> ${plural(names.size, 'drug')}</span>${incomplete ? `<button class="missing" data-missing>${incomplete} incomplete</button>` : ''}${twins ? `<button class="warn" data-jump>${twins} identical rows</button>` : '<span class="ok">No identical rows</span>'}<span class="keys"><kbd>↵</kbd> next row <kbd>Ctrl</kbd><kbd>D</kbd> duplicate</span>`
       : '';
   }
 
@@ -283,7 +340,7 @@
     const c = { ...S.rows[i], id: uid(), price: '', stock: '', exp: '' };
     S.rows.splice(i + 1, 0, c);
     sort.k = null;
-    save();
+    save(true);
     render();
     focusCell(c.id, 'price');
     flash([c.id]);
@@ -371,7 +428,8 @@
   $('#qAdd').addEventListener('click', addBatch);
 
   $('#empty').addEventListener('click', e => {
-    if (!e.target.closest('button')) return;
+    if (!e.target.closest('button') || S.rows.length) return;
+    find.value = '';
     const mk = (name, cls, bud, price, stock, exp) => blank({ name, cls, bud, price, stock, exp });
     S.rows = [
       mk('Amoxicillin 500 mg caps', 'Antibiotic', 'Essential', '0.12', '2400', '860'),
@@ -387,6 +445,12 @@
   });
 
   $('#status').addEventListener('click', e => {
+    if (e.target.closest('[data-missing]')) {
+      const cells = $$('tr:not([hidden]) td input', tbody).filter(el => REQ.includes(el.dataset.k) && !txt(el.value));
+      const next = cells[(cells.indexOf(lastMissing) + 1) % cells.length];
+      if (next) { lastMissing = next; next.focus(); next.scrollIntoView({block:'center',inline:'nearest'}); }
+      return;
+    }
     if (!e.target.closest('[data-jump]')) return;
     const tw = $$('tr.twin', tbody).filter(t => !t.hidden);
     if (!tw.length) return;
@@ -396,7 +460,26 @@
   });
 
   const docTitle = () => { document.title = (txt(S.title) || 'Materia') + ' — drug ledger'; };
-  find.addEventListener('input', queue);
+  let lastMissing;
+  find.addEventListener('input', () => { jump = -1; lastMissing = null; queue(); });
+  $('#resetFind').onclick = $('#clearFind').onclick = () => { find.value = ''; marks(); find.focus(); };
+  find.onkeydown = e => {
+    if (e.key === 'Escape') $('#clearFind').click();
+    if (e.key === 'Enter') $('tr:not([hidden]) input[data-k=name]', tbody)?.focus();
+  };
+  $('#undo').onclick = () => travel(past, future);
+  $('#redo').onclick = () => travel(future, past);
+  document.addEventListener('keydown', e => {
+    if ($('dialog[open],.sheet.open') || !colsPop.hidden || e.isComposing) return;
+    const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+    if ((mod && key === 'f') || (key === '/' && !e.target.matches('input'))) {
+      e.preventDefault(); find.focus(); find.select();
+    } else if (mod && key === 'z' && (!e.target.matches('input') || e.target.matches('[data-k],#title'))) {
+      e.preventDefault();
+      $(e.shiftKey ? '#redo' : '#undo').click();
+    }
+  });
+  document.addEventListener('focusout', e => { if (editing === e.target) editing = null; });
   tbody.addEventListener('focusout', queue);
   $('#title').value = S.title;
   docTitle();
@@ -605,7 +688,6 @@
     XLSX.utils.book_append_sheet(wb, sheetOf(aoa), 'Ledger');
     XLSX.utils.book_append_sheet(wb, sheetOf(summary(shownRows())), 'Summary');
     XLSX.writeFile(wb, (txt(S.title) || 'drug-ledger').replace(/[\\/:*?"<>|]+/g, ' ') + '.xlsx');
-    spin();
   });
 
   const TKEY = 'materia.theme', mq = matchMedia('(prefers-color-scheme: dark)'), still = matchMedia('(prefers-reduced-motion: reduce)'), themeBtn = $('#themeBtn');
@@ -621,53 +703,20 @@
     const dark = pref === 'dark' || (pref === 'system' && mq.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     $('meta[name=theme-color]').content = dark ? '#17131d' : '#fbfaf6';
-    themeBtn.innerHTML = TH[pref][1];
-    themeBtn.title = `Theme: ${TH[pref][0]}`;
-    themeBtn.setAttribute('aria-label', `Theme: ${TH[pref][0]}. Click to change`);
+    $$('button', themeBtn).forEach(b => b.setAttribute('aria-pressed', b.dataset.theme === pref));
   }
-  mq.addEventListener('change', () => { applyTheme(); drawIcon(); });
+  themeBtn.innerHTML = Object.entries(TH).map(([key, [name, icon]]) => `<button data-theme="${key}" aria-label="${name}" title="${name}">${icon}</button>`).join('');
+  mq.addEventListener('change', applyTheme);
   addEventListener('storage', e => { if (e.key === TKEY) { pref = e.newValue; applyTheme(); } });
-  themeBtn.addEventListener('click', () => {
-    const o = Object.keys(TH);
-    pref = o[(o.indexOf(pref) + 1) % o.length];
+  themeBtn.addEventListener('click', e => {
+    const key = e.target.closest('button')?.dataset.theme;
+    if (!key || key === pref) return;
+    pref = key;
     try { localStorage.setItem(TKEY, pref); } catch {}
     if (document.startViewTransition && !still.matches) document.startViewTransition(applyTheme);
     else applyTheme();
   });
   applyTheme();
-
-  const ico = $('link[rel~=icon]'), cv = document.createElement('canvas');
-  const RING = { light: ['#f0624a', '#f0b429', '#2bb389', '#7a6ee6'], dark: ['#ff8a73', '#ffd872', '#5edcb2', '#a99fff'] };
-  let spinQ = 0;
-  cv.width = cv.height = 64;
-
-  function drawIcon(turn = 0) {
-    const g = cv.getContext('2d');
-    if (!g || !g.createConicGradient) return;
-    const c = RING[mq.matches ? 'dark' : 'light'], cg = g.createConicGradient((120 + turn * 360) * Math.PI / 180, 32, 32);
-    [...c, c[0]].forEach((x, i) => cg.addColorStop(i / 4, x));
-    g.clearRect(0, 0, 64, 64);
-    g.beginPath();
-    g.arc(32, 32, 21, 0, Math.PI * 2);
-    g.lineWidth = 14;
-    g.strokeStyle = cg;
-    g.stroke();
-    ico.href = cv.toDataURL();
-  }
-
-  function spin() {
-    if (still.matches) return drawIcon();
-    if (spinQ) return;
-    const t0 = performance.now();
-    let last = 0;
-    const tick = t => {
-      const p = Math.min(1, Math.max(0, (t - t0) / 900));
-      if (p === 1 || t - last > 40) { last = t; drawIcon(1 - (1 - p) ** 3); }
-      spinQ = p < 1 ? requestAnimationFrame(tick) : 0;
-    };
-    spinQ = requestAnimationFrame(tick);
-  }
-  spin();
 
   const SYN = {
     idn: ['id no', 'id number', 'id', 'no', 'number', 'item no', 'item number', 'code', 'item code', 'drug code', 'serial', 'serial no', 'sn', 'رقم', 'الرقم', 'رقم الصنف', 'التسلسل', 'رمز', 'الرمز', 'كود'],
@@ -827,8 +876,8 @@
     $('#impMap').innerHTML = COLS.map(c => {
       const m = sh.map[c.k], cf = sh.conf[c.k];
       const cl = m == null ? '' : cf === 'u' ? 'cu' : cf >= 100 ? 'c3' : cf >= 50 ? 'c2' : 'c1';
-      const opts = Array.from({ length: sh.nc }, (_, i) => `<option value="${i}"${m === i ? ' selected' : ''}>${esc(colName(sh, i))}</option>`).join('');
-      return `<label for="im-${c.k}"><i class="${cl}"></i>${esc(label(c))}${c.k === 'name' ? ' *' : ''}</label><select id="im-${c.k}" data-map="${c.k}"><option value="">— not in this file —</option>${opts}</select><small dir="auto">${m == null ? '' : esc(sh.st[m].ex || 'empty column')}</small>`;
+      const mapped = m == null ? 'Not in this file' : colName(sh, m);
+      return `<label for="im-${c.k}"><i class="${cl}"></i>${esc(label(c))}${c.k === 'name' ? ' *' : ''}</label><button id="im-${c.k}" data-map="${c.k}" aria-haspopup="dialog"><span>${esc(mapped)}</span><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button><small dir="auto">${m == null ? '' : esc(sh.st[m].ex || 'empty column')}</small>`;
     }).join('');
     $$('#impMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === X.mode));
     $('#impDup').checked = X.dedupe;
@@ -885,6 +934,7 @@
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
     e.preventDefault();
+    if ($('#books').open || $('#picker').open) return;
     openImp();
     readFile(f);
   });
@@ -896,6 +946,25 @@
     else return;
     impRender();
   });
+  const picker = $('#picker');
+  $$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+  $('#impMap').onclick = e => {
+    const el = e.target.closest('[data-map]');
+    if (!el) return;
+    const sh = cur(), k = el.dataset.map;
+    $('#pickHeading').textContent = label(col(k));
+    $('#options').innerHTML = Array.from({length: sh.nc + 1}, (_, i) => `<button value="${i ? i - 1 : ''}" aria-pressed="${i ? sh.map[k] === i - 1 : sh.map[k] == null}"><span>${i ? esc(colName(sh, i - 1)) : 'Not in this file'}</span></button>`).join('');
+    $('#options').onclick = event => {
+      const option = event.target.closest('button');
+      if (!option) return;
+      picker.close();
+      el.value = option.value;
+      el.dispatchEvent(new Event('change', {bubbles:true}));
+      $('#im-' + k).focus();
+    };
+    picker.showModal();
+    $('#options [aria-pressed=true]')?.focus();
+  };
   imp.addEventListener('change', e => {
     const el = e.target, k = el.dataset.map, sh = cur();
     if (!sh) return;
@@ -933,7 +1002,6 @@
     const tr = trOf(out[0].id);
     if (tr) tr.scrollIntoView({ block: 'center' });
     flash(out.slice(0, 80).map(r => r.id));
-    spin();
     toast(`${rep ? 'Replaced the ledger with' : 'Imported'} ${out.length} ${plural(out.length, 'row')} from “${sh.name}”`, 'Undo', () => { S.rows = snap.rows; S.on = snap.on; save(); render(); });
   });
 
@@ -958,11 +1026,86 @@
     XLSX.writeFile(wb, 'materia-template.xlsx');
   });
 
+  const books = $('#books'), note = $('#bookNote');
+  $('#ledgers').onclick = () => {
+    note.textContent = '';
+    books.showModal();
+    try {
+      const ids = [ROOT, ...Object.keys(localStorage).filter(k => /^materia\.v1\.[a-z0-9]+$/.test(k)).sort()];
+      $('#bookList').innerHTML = ids.map(id => {
+        const d = id === KEY ? S : JSON.parse(localStorage.getItem(id)) || DEF;
+        return `<button data-book="${id}" aria-pressed="${id === KEY}"><span dir="auto">${esc(txt(d.title) || 'Untitled ledger')}</span><small>${d.rows.length} ${plural(d.rows.length,'record')}</small></button>`;
+      }).join('');
+    } catch { note.textContent = 'Could not read browser storage.'; }
+  };
+  function switchBook(id, data) {
+    if (!flush()) { note.textContent = 'Changes not saved. Back up this ledger first.'; return; }
+    try {
+      if (data) localStorage.setItem(id, JSON.stringify(data));
+      if (id !== ROOT && !localStorage.getItem(id)) throw Error();
+      localStorage.setItem(LAST, id);
+    } catch { note.textContent = 'Could not save. Check available browser storage.'; return; }
+    books.close();
+    if (id === KEY) return;
+    KEY = id;
+    Object.assign(S, load());
+    past.length = future.length = 0;
+    editing = null;
+    checkpoint = JSON.stringify(S);
+    historyButtons();
+    $('#toast').classList.remove('open');
+    X.sheets = []; X.out = []; X.mode = 'append';
+    sort.k = null;
+    jump = -1;
+    find.value = qName.value = '';
+    setStep(qCopies, 1);
+    $('#title').value = S.title;
+    docTitle(); render(); hint();
+    $('#grid').scrollTo(0, 0);
+    qName.focus();
+  }
+  $('#bookList').onclick = e => {
+    const b = e.target.closest('[data-book]');
+    if (b) switchBook(b.dataset.book);
+  };
+  $('#newBook').onsubmit = e => {
+    e.preventDefault();
+    const title = txt($('#bookName').value);
+    if (!title) { note.textContent = 'Enter a title for the new ledger.'; $('#bookName').focus(); return; }
+    switchBook(ROOT + '.' + uid(), { ...($('#reuse').checked ? S : DEF), title, rows: [] });
+    if (!books.open) e.target.reset();
+  };
+  $('#backup').onclick = () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify({materia:1, ledger:S})], {type:'application/json'}));
+    link.download = (txt(S.title) || 'Materia') + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  };
+  $('#restore').onclick = () => $('#restoreFile').click();
+  $('#restoreFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      const {materia, ledger:d} = JSON.parse(await file.text());
+      if (materia !== 1 || !Array.isArray(d.rows) || typeof d.title !== 'string') throw Error();
+      const rows = d.rows.map(r => {
+        if (!r || typeof r.name !== 'string') throw Error();
+        return blank(Object.fromEntries(COLS.map(({k}) => [k, String(r[k] ?? '')])));
+      });
+      const labels = Object.fromEntries(COLS.map(({k}) => [k, String(d.labels?.[k] ?? '')]));
+      const p = d.print;
+      if (!['page','run','none'].includes(p.mode) || !Number.isInteger(p.per) || p.per < 5 || p.per > 200) throw Error();
+      const print = {per:p.per, mode:p.mode, sum:p.sum.filter(k => col(k)?.num)};
+      if (books.open) switchBook(ROOT + '.' + uid(), {title:(txt(d.title) || 'Untitled ledger') + ' (restored)', rows, labels, print, on:{idn:!!d.on.idn,idv:!!d.on.idv}});
+    } catch { note.textContent = 'Choose a valid Materia JSON backup.'; }
+  };
   addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
   render();
   hint();
-  qName.focus();
+  if (!matchMedia('(pointer: coarse)').matches) qName.focus();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

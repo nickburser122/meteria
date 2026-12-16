@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <style>
 :root{--a:#f0624a;--b:#f0b429;--c:#2bb389;--d:#7a6ee6}
-@media (prefers-color-scheme:dark){:root{--a:#ff8a73;--b:#ffd872;--c:#5edcb2;--d:#a99fff}}
 .a{stop-color:var(--a)}.b{stop-color:var(--b)}.c{stop-color:var(--c)}.d{stop-color:var(--d)}
 </style>
 <defs>

@@ -1,4 +1,4 @@
-const CACHE = 'materia-1';
+const CACHE = 'materia-2';
 const FILES = [
   'index.html',
   'favicon.svg',
@@ -18,7 +18,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil(caches.delete('materia-1').then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', e => {

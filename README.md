@@ -1,61 +1,24 @@
 # Materia — drug ledger
 
-Vanilla JS spreadsheet for drug records. Entry: `index.html` (`css/style.css`, `js/app.js`). No framework, no build step, no server, no network requests: every script, font and icon is a file in this project.
+Based on https://github.com/nickburser122/meteria at `da81a4bfd1421096eea019576b2a189b3ef15757`. Open `index.html` directly or serve the project root over HTTPS. No build, account or external asset requests. This copy is not deployed and has no public URL.
 
-## Features
-- Columns: ID No. and ID Vol. (optional, off by default), Name, Class, Budget class, Price, Stock, Expended. All labels can be renamed under Columns.
-- Quick add: type a name, set × (or ↑/↓), Enter creates that many rows. Known names inherit class and budget class and join their group.
-- Class / budget class typed on one row fills blank siblings of the same name.
-- Same-name rows share a colour bar and an `n/total` badge. Rows whose every field matches are tinted and badged `identical`; the status bar counts them and jumps to them.
-- Keys: Enter / Shift+Enter and ↑/↓ move along a column, Tab at row end jumps to the next empty cell, Ctrl/Cmd+D duplicates a row with blank numbers.
-- Header click sorts, filter box narrows rows (print and export follow the filter; the row being edited stays visible until focus leaves it), delete has Undo.
-- Name, class and budget class suggest from existing records while typing.
-- Arabic-Indic digits and the Arabic decimal and thousands separators are read as numbers.
-- Print & export: rows per page, cumulative sum Off / Running (Σ column per row) / Page end (page total + cumulative), choice of summed columns, page preview, native print, .xlsx export.
-- The exported workbook has two sheets. `Ledger` holds the rows as printed. `Summary` holds record, drug and identical-row counts, the stock and expended totals, price × stock and price × expended, then the same figures grouped by class, by budget class and by name. It follows the filter and names it when one is set.
-- The ledger title is the print heading, the .xlsx file name and the tab title.
-- Favicon: `favicon.svg`, the header ring mark with no tile, in brighter colours when the OS is dark. Once the app loads the ring is redrawn on a canvas so it can turn once on load, after an import and after an export. It follows the OS scheme, not the in-app theme switch, because the tab strip does. Reduced-motion settings stop the turn.
-- Theme: the header icon button cycles System default → Light → Dark. System follows the OS setting live. The choice is applied before first paint and cross-fades when changed.
-- Import (header button, or drop a file anywhere): reads .xlsx / .xls / .ods / .csv. Every sheet is scored and the best one is preselected; the header row is found in the first 30 rows; columns are matched by the ledger's own (renamed) labels, English and Arabic synonyms, typos and the data type, with a data-based guess for Name and Price when no header fits. Sheet, header row and every column match can be changed in the dialog, with a live preview and row counts. Options: add to or replace the ledger, skip rows already in the ledger, treat a blank name as the row above. Total lines, repeated headers and empty rows are skipped. Import has Undo.
-- Download template (in the Import dialog): a workbook with a `Ledger` sheet using the current column labels and a `How to` sheet.
+## Working with ledgers
 
-## Libraries
-- SheetJS `xlsx@0.18.5` in `js/vendor/xlsx.full.min.js`, used for .xlsx export, import and the template.
-- Fraunces (upright and italic) and Geist as variable woff2 files in `fonts/`, Latin and Latin Extended. Other scripts, Arabic included, use system fonts.
-- Nothing else.
+- Ledgers opens a list of local datasets. Create an empty one, optionally reusing the current column labels, optional IDs and print settings. Edit its title in the header. A restored JSON backup always opens as a separate ledger, without replacing existing records. Backups include the full current ledger regardless of filters.
+- Each ledger retains the drug schema: optional ID No. and ID Vol., Name, Class, Budget class, Price, Stock and Expended. Columns changes labels and optional ID visibility. The fields retain their meaning in grouping, totals and summaries.
+- Enter a name, select the number of prices with × or ↑/↓ and press Enter. Known names inherit classification. Editing a classification fills blank siblings. Name, class and budget fields offer suggestions. Arabic-Indic digits and Arabic numeric separators are supported.
+- Same-name rows have group badges. The status bar jumps between identical rows or missing required fields. Click a heading to sort. Ctrl/Cmd+F focuses Filter; Enter opens the first match and Escape clears the filter. Totals, print and export follow the filter.
+- Enter/Shift+Enter or ↑/↓ move along a column. Ctrl/Cmd+D duplicates a row with blank numbers. Use the footer arrows or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z for session undo/redo. History is bounded and resets on switching ledgers or reloading.
+- Import a workbook by dropping it or using Import. Review the suggested sheet, header row and English/Arabic column mappings, choose whether to carry names and skip duplicates, and preview before adding or replacing. Import also offers a workbook template. Supported files include XLSX, XLS, XLSM, ODS and CSV.
+- Print & export includes pagination, running or page-end sums, preview and XLSX output with Ledger and Summary sheets. Summary includes totals and breakdowns by class, budget class and name.
+- System, light and dark have separate buttons. System follows OS changes. The ring favicon is a fixed-color SVG, not a canvas image.
 
-## Offline
-- Opened from disk (`file://`) the app runs as is.
-- Served over http(s), `sw.js` caches every file on the first visit and serves them when the network is gone. It asks the network first, so an updated file is picked up on the next online load.
+## Files and storage
 
-## Storage
-`localStorage` key `materia.v1` (title, column settings, labels, rows, print settings). Theme choice is in `materia.theme` (`system` / `light` / `dark`). Per browser and origin, no server.
+`css/style.css`, `js/app.js`, `favicon.svg`, local Fraunces and Geist fonts and SheetJS 0.18.5 in `js/vendor/xlsx.full.min.js` are bundled. `sw.js` caches the application on supported secure origins for offline use.
 
-## Does not
-- JSON backup / restore; import reads spreadsheets only.
-- Read European number formats (1.200,50) or dates in imported cells.
-- Sync between browsers, devices or open tabs; the last tab to save wins.
-- Keep more than the delete Undo; edits cannot be undone.
-- Show more than two decimals in print, export and totals; values are rounded to 0.01 there, the stored text is untouched.
+Data stays in this browser profile and origin. The original `materia.v1` localStorage entry stays in place. Additional ledgers use `materia.v1.<id>` with title, rows, labels, optional column flags and print settings. `materia.active` stores the last selected key and `materia.theme` stores appearance. No cross-device sync or concurrent editing protection. Back up before changing browsers or origins. Storage limits depend on the browser.
 
-## Status
-Not deployed. Copied from `github.com/nickburser122/meteria`; nothing was pushed back.
+## Remaining checks
 
-Checked in a headless desktop browser after the offline and polish pass: the page loads with no console errors, the three local fonts load, the sample ledger renders in the light theme, the export produces `Ledger` and `Summary` sheets with correct figures for the sample, and the canvas favicon is drawn.
-
-Earlier scripted jsdom tests covered quick add, sibling fill, identical detection, sort, undo, filter, duplicate, persistence, suggestions, keys, print pagination, the three sum modes, xlsx rows and the columns popover. They were not rerun after this pass.
-
-## To verify
-- Mobile layout.
-- The service worker: load once over http(s), go offline, reload.
-- The favicon turn and its dark-scheme colours in a real tab.
-- The theme cross-fade.
-- Native print output and page breaks at different rows per page.
-- The downloaded .xlsx opened in Excel.
-- Favicon in bookmarks and a pinned tab; Safari may want a separate mask icon.
-- Dark theme contrast on every surface (grid, popovers, print panel, import dialog).
-- Import with real workbooks: several sheets, title rows above the header, Arabic headers, merged name cells, a file exported from Materia, the template.
-
-## Next steps
-- Code review.
-- JSON backup / restore.
+Only static references and source were reviewed in this pass. Check keyboard history, backup round trips, mobile layout, offline reload, multi-sheet imports, Excel output and physical print pagination in a browser. European decimal formats and imported dates are not supported. Totals and exported numbers round to two decimals.
