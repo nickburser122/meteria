@@ -1,4 +1,4 @@
-# Materia — drug ledger
+# Materia
 
 Based on https://github.com/nickburser122/meteria at `da81a4bfd1421096eea019576b2a189b3ef15757`. Open `index.html` directly or serve the project root over HTTPS. No build, account or external asset requests. This copy is not deployed and has no public URL.
 
